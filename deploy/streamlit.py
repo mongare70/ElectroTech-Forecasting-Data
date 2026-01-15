@@ -59,13 +59,17 @@ def build_payload(
     lag_type,
     category,
     season,
-    sales_lag30,
-    sales_lag7,
-    sales_lag1,
-    price_lag30,
-    price_lag7,
-    price_lag1,
-    price_current,
+    product_spec,
+    competitor_lag,
+    confidence_lag,
+    trend_lag,
+    price_lag,
+    sales_lag,
+    competitor_actual,
+    confidence_actual,
+    trend_actual,
+    price_actual,
+    sales_current,
 ):
     # Schema keys:
     # "Sales_Volume_lag30", "Sales_Volume_lag7", "Sales_Volume_lag1"
@@ -79,15 +83,21 @@ def build_payload(
         "features": {
             f"Category_{category}": 1,
             f"Season_{season}": 1,
-            
-            "Sales_Volume_lag30": sales_lag30,
-            "Sales_Volume_lag7": sales_lag7,
-            "Sales_Volume_lag1": sales_lag1,
-            
-            "Price_lag30": price_lag30,
-            "Price_lag7": price_lag7,
-            "Price_lag1": price_lag1,
-            "Price": price_current,
+            f"Product_Specification_2_{product_spec}": 1,
+
+            # ✅ Lagged features (schema correct)
+            f"Competitor_Activity_Score_{lag_suffix}": competitor_lag,
+            f"Consumer_Confidence_Index_{lag_suffix}": confidence_lag,
+            f"Market_Trend_Index_{lag_suffix}": trend_lag,
+            f"Price_{lag_suffix}": price_lag,
+            f"Sales_Volume_{lag_suffix}": sales_lag,
+
+            # ✅ Current features
+            "Competitor_Activity_Score": competitor_actual,
+            "Consumer_Confidence_Index": confidence_actual,
+            "Market_Trend_Index": trend_actual,
+            "Price": price_actual,
+            "Total_Amount": price_actual * sales_current,
         },
     }
 
@@ -109,22 +119,38 @@ def forecast_form(form_key):
     with s3:
         sales_lag30 = st.number_input(f"Sales Volume (Lag 30)", 0, value=120, step=1, key=f"{form_key}_sales_30")
 
-    st.markdown("### 🏷️ Historical & Current Price")
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        comp_lag = st.number_input(f"Competitor Activity Score ({lag_option})", 0.0, 1.0, 0.6, 0.01)
+    with c2:
+        conf_lag = st.number_input(f"Consumer Confidence Index ({lag_option})", 0.0, 1.0, 0.6, 0.01)
+    with c3:
+        trend_lag = st.number_input(f"Market Trend Index ({lag_option})", 0.0, 1.0, 0.6, 0.01)
+    with c4:
+        price_lag = st.number_input(f"Price (£, {lag_option})", 0.0, value=227.0, step=1.0)
+
+    st.markdown("### 📊 Historical Sales Data")
+    sales_lag = st.number_input(f"Sales Volume ({lag_option})", 0, value=100, step=1, key=f"{form_key}_sales_lag")
     
-    p1, p2, p3, p4 = st.columns(4)
-    with p1:
-        price_lag1 = st.number_input(f"Price (Lag 1)", 0.0, value=227.0, step=1.0, key=f"{form_key}_price_1")
-    with p2:
-        price_lag7 = st.number_input(f"Price (Lag 7)", 0.0, value=227.0, step=1.0, key=f"{form_key}_price_7")
-    with p3:
-        price_lag30 = st.number_input(f"Price (Lag 30)", 0.0, value=227.0, step=1.0, key=f"{form_key}_price_30")
-    with p4:
-        price_current = st.number_input(f"Price (Current)", 0.0, value=227.0, step=1.0, key=f"{form_key}_price_curr")
+    st.markdown("### 📈 Current Sales Data")
+    sales_current = st.number_input("Sales Volume (current)", 0, value=100, step=1, key=f"{form_key}_sales_current")
+
+    st.markdown("### 🛏 Current Values")
+
+    a1, a2, a3, a4 = st.columns(4)
+    with a1:
+        trend_actual = st.number_input("Market Trend Index (current)", 0.0, 1.0, 0.6, 0.01)
+    with a2:
+        comp_actual = st.number_input("Competitor Activity Score (current)", 0.0, 1.0, 0.6, 0.01)
+    with a3:
+        conf_actual = st.number_input("Consumer Confidence Index (current)", 0.0, 1.0, 0.6, 0.01)
+    with a4:
+        price_actual = st.number_input("Price (£, current)", 0.0, value=227.0, step=1.0)
 
     return (
-        category, season,
-        sales_lag30, sales_lag7, sales_lag1,
-        price_lag30, price_lag7, price_lag1, price_current
+        category, season, product,
+        comp_lag, conf_lag, trend_lag, price_lag, sales_lag,
+        comp_actual, conf_actual, trend_actual, price_actual, sales_current
     )
 
 # Weekly
