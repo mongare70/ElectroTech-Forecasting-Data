@@ -2,7 +2,7 @@
 
 ## Project Overview & Methodology
 
-This project implements a comprehensive sales forecasting system for ElectroTech, a fast-moving consumer electronics company. The system predicts sales volumes at multiple time granularities (weekly, monthly, quarterly, and annual) using time series analysis and machine learning techniques.
+This project implements a comprehensive sales forecasting system for ElectroTech, a fast-moving consumer electronics company. The system predicts sales volumes at multiple time granularities (weekly, monthly, and quarterly) using time series analysis and machine learning techniques.
 
 ### Data Sources
 
@@ -55,60 +55,88 @@ The project processes daily transactional data containing:
 
 
 3. **Model Training & Evaluation**:
-   - 80/20 train-test split
-   - Cross-validation for hyperparameter tuning
-   - Experiment tracking with MLflow
-   - Model persistence for deployment
+   - Daily data aggregated to weekly, monthly and quarterly totals
+   - Chronological 80/20 train-test split at each granularity (no shuffling):
+
+     | Frequency | Train periods | Test periods |
+     |-----------|---------------|--------------|
+     | Weekly    | 452           | 113          |
+     | Monthly   | 102           | 26           |
+     | Quarterly | 34            | 9            |
+
+   - Hyperparameter search for SARIMAX with `pmdarima.auto_arima` (randomised search, 30 fits, AIC-based selection)
+   - Experiment tracking with MLflow (one experiment per frequency)
+   - Model persistence (pickle) for deployment
 
 ---
 
 ### Feature Engineering
 
-The data pipeline includes sophisticated feature engineering:
+1. **Features created during data cleaning** (`DataCleaning/dataset-cleaning.ipynb`):
+   - *Total Amount:* the product of sales volume and price.
+   - *RFM scores:* recency, frequency and monetary value per product.
+   - *Daily lag features* (1, 7 and 30 days) for Sales Volume, Price, Market Trend Index, Competitor Activity Score and Consumer Confidence Index.
 
-1. **New Features**: Created new based on the existing columns including:
-   - *Total Amount:* This is the product of the sales volume and the price.
-   - *RFM scores:* This includes the frequency, recency, and monetary of the products.
+2. **Features removed before modelling** (`model/model.ipynb`):
+   - `Total_Amount`, `Recency`, `Frequency` and `Monetary` were dropped as misleading, because they are derived from the target (Sales Volume) and would leak it into the model.
+   - All `Sales_Volume` lag columns were dropped for the same reason.
+   - `Product_Specification_1` was dropped because it is spread almost evenly across Spec A, B and C (about 38k rows each).
+   - Market Trend Index, Competitor Activity Score and Consumer Confidence Index (and their lags) were dropped because they added little predictive value.
 
-2. **Lag Features**: Created lag variables for 1, 7, and 30 days for key metrics including:
-   - Sales Volume
-   - Price
-   - Market Trend Index
-   - Competitor Activity Score
-   - Consumer Confidence Index
+3. **Feature Selection**: Mutual information regression was used to rank features. After removing target-derived columns, **Price** was the only base feature kept.
 
-2. **Categorical Encoding**: One-hot encoded categorical variables (Product Category, Season, Product Specifications)
+4. **Aggregation and encoding**:
+   - The target is the **total** Sales Volume per period (sum).
+   - Category and Season were one-hot encoded with `drop_first=True` (Accessories and Fall are the reference levels) and averaged per period, so each column is the **share** of that category or season in the period.
+   - Price is the **average** price per period.
+   - Price lags were rebuilt at each frequency, using past periods only.
 
-3. **Feature Selection**: Applied mutual information regression to identify the most predictive features for model training
+   Final exogenous features per model:
+
+   | Frequency | Features |
+   |-----------|----------|
+   | Weekly    | Price, Category shares (Laptop, Smartphone, Tablet), Season shares (Spring, Summer, Winter), `Price_lag1w`, `Price_lag4w` |
+   | Monthly   | Price, Category shares, Season shares, `Price_lag1m`, `Price_lag3m` |
+   | Quarterly | Price, Category shares, `Price_lag1q` (Season is left out because at quarterly level it almost duplicates the quarter, which the seasonal term already models) |
 
 ### Modeling Approach
 
-Two complementary modeling strategies were implemented:
+Two modeling strategies were compared at each frequency:
 
 1. **SARIMAX Models** (Seasonal AutoRegressive Integrated Moving Average with eXogenous variables):
    - Designed for time series forecasting with seasonal patterns
-   - Incorporates external regressors for enhanced accuracy (Season)
-   - Separate models trained for weekly, monthly, quarterly, and annual predictions
-   - Optimised using auto arima for order and seasonal order parameters
+   - Uses the exogenous features listed above
+   - Separate models trained for weekly, monthly and quarterly forecasts
+   - Order and seasonal order chosen with `auto_arima`:
 
-2. **Random Forest Regression**:
-   - Ensemble learning approach for robust predictions
+     | Frequency | Order | Seasonal Order |
+     |-----------|-------|----------------|
+     | Weekly    | (0, 1, 2) | (2, 0, 1, 52) |
+     | Monthly   | (0, 1, 2) | (2, 1, 1, 12) |
+     | Quarterly | (0, 1, 0) | (0, 1, 0, 4)  |
+
+2. **Random Forest Regression** (`n_estimators=100`, `random_state=42`):
+   - Ensemble learning approach trained on the same aggregated features
    - Handles non-linear relationships effectively
-   - Alternative forecasting method for comparison
+   - Used as a comparison baseline
 
 
 ## Model Performance
 
-The table below compares the performance of the trained models using standard regression metrics. Note that the SARIMAX models for Weekly, Monthly, and Quarterly forecasts significantly outperform the Random Forest models for the same timeframes.
+The table below compares the models on the held-out test periods. Errors are in units of total sales volume per period, so they grow with the length of the period.
 
 | Model | Frequency | MAE | RMSE | R² Score |
 |-------|-----------|-----|------|----------|
-| SARIMAX | Weekly | 179.06 | 283.55 |  0.9993 |
-| SARIMAX | Monthly | 327.42 | 421.00 | 0.9999 |
-| SARIMAX | Quarterly | 320.79 | 385.46 | 0.99999 |
-| Random Forest | Weekly | 992.57 | 2546.78 | 0.9248 |
-| Random Forest | Monthly | 2860.11 | 5230.41 | 0.9799 |
-| Random Forest | Quarterly | 6117.53 | 7484.04 | 0.9952 |
+| SARIMAX | Weekly | 3,757.04 | 4,986.15 | 0.7135 |
+| SARIMAX | Monthly | 20,916.05 | 22,730.28 | 0.6272 |
+| SARIMAX | Quarterly | 27,496.43 | 35,833.88 | 0.8893 |
+| Random Forest | Weekly | 3,932.01 | 4,949.94 | 0.7177 |
+| Random Forest | Monthly | 9,417.13 | 14,397.92 | 0.8504 |
+| Random Forest | Quarterly | 21,683.87 | 27,450.54 | 0.9351 |
+
+> **Note:** Earlier versions of this project reported R² scores close to 1.0. Those results came from data leakage (Sales Volume lags and target-derived features such as Total Amount and RFM were used as inputs). The figures above come from the corrected pipeline and reflect realistic out-of-sample performance.
+
+Forecast-vs-actual plots for every model are saved in [model/](model/) (for example `weekly_sales_volume_sarimax_forecast.png` and `monthly_sales_volume_random_forest_predictions.png`) and logged to MLflow.
 
 
 
@@ -120,9 +148,10 @@ The table below compares the performance of the trained models using standard re
 
 ### Key Findings
 
-- **SARIMAX Superiority**: The SARIMAX models consistently outperform Random Forest across all time frequencies. Notably, for weekly forecasts, SARIMAX achieves a significantly lower MAE (179.06) compared to Random Forest (992.57), indicating superior short-term accuracy.
-- **Aggregation Impact**: Random Forest performance degrades drastically as the aggregation period increases (Quarterly MAE > 6000), whereas SARIMAX maintains consistent accuracy (Quarterly MAE ~320). This suggests Random Forest struggles to capture the underlying seasonal dynamics when data is aggregated over longer periods.
-- **Strategic Choice**: Given the consistently lower error rates (MAE and RMSE) and higher R² scores across all granularities, the **SARIMAX models have been selected for the production API**. They offer the reliability required for both tactical weekly inventory management and strategic quarterly planning.
+- **Weekly: roughly a tie**: SARIMAX has a lower MAE (3,757 vs 3,932), while Random Forest has a slightly lower RMSE (4,950 vs 4,986) and a marginally higher R² (0.718 vs 0.714). Both explain about 71% of the variance in weekly sales.
+- **Monthly: Random Forest is clearly better on the test set**: its MAE (9,417) is less than half of SARIMAX's (20,916), and its R² is 0.850 against 0.627.
+- **Quarterly: Random Forest is better again**: MAE of 21,684 vs 27,496 and R² of 0.935 vs 0.889. Both models score their highest R² at this level, because aggregating to quarters smooths out short-term noise. The quarterly test set is only 9 quarters, so these figures should be read with caution.
+- **Model in production**: The deployed API ([deploy/inference.py](deploy/inference.py)) currently serves the **SARIMAX models** for all three frequencies. SARIMAX is a true time series model: it forecasts several periods ahead, models the yearly seasonality directly and is easier to explain. However, given the monthly and quarterly results above, Random Forest is a strong candidate to replace SARIMAX at those frequencies, and this should be reviewed with more data (for example using rolling-origin cross-validation).
 
 ---
 
@@ -132,18 +161,16 @@ The table below compares the performance of the trained models using standard re
 
 The project includes a user-friendly Streamlit web application (`deploy/streamlit.py`) that enables business users to:
 
-- **Select Forecast Frequency**: Choose between monthly, quarterly, or annual forecasts
-- **Configure Forecast Horizon**: Specify the number of periods to forecast (1-30 steps)
+- **Select Forecast Frequency**: Choose between weekly, monthly or quarterly forecasts (one tab each)
+- **Configure Forecast Horizon**: Specify the number of periods to forecast
 - **Set Start Date**: Define when the forecast should begin
 - **Input Operational Context**:
-  - Product Category (Accessories, Laptop, Smartphone, Tablet)
-  - Season (Fall, Spring, Winter, Summer) 
-  
-- **Provide Lag Features**: Directly input historical performance indicators:
-  - **Sales Volume Lags**: Enter sales volumes from 1 month (Lag 1), 7 months (Lag 7), and 30 months (Lag 30) prior.
-  - **Price Lags**: Enter product prices from 1, 7, and 30 months prior.
-
-- **Enter Current Values**: Input current Product Price
+  - Product Mix: the percentage of sales records for each category (Accessories, Laptop, Smartphone, Tablet), converted to shares
+  - Season (Fall, Spring, Summer, Winter), for the weekly and monthly models only
+- **Enter Prices**:
+  - Average price for the current period
+  - Price lags: 1 and 4 weeks ago (weekly), 1 and 3 months ago (monthly), or 1 quarter ago (quarterly)
+  - Sales Volume lags are **not** inputs, because they leaked the target during training
 - **Visualise Forecasts**: View interactive Plotly charts of predicted sales volumes
 - **Download Results**: Export forecast data as tables
 
@@ -169,11 +196,11 @@ The application follows a microservices architecture:
 
 2. **Demand Planning Accuracy**:
    - Seasonal pattern recognition enables proactive capacity planning
-   - External factor integration (market trends, competitor activity) improves response to market dynamics
+   - Product mix and pricing inputs let planners see how changes in category share and price affect total demand
 
 
 3. **Financial Planning**:
-   - Quarterly and annual forecasts support budgeting and revenue projections
+   - Monthly and quarterly forecasts support budgeting and revenue projections
    - Price sensitivity analysis through lag features informs pricing strategies
    - Improved forecast accuracy reduces financial uncertainty
 
@@ -184,7 +211,7 @@ The application follows a microservices architecture:
    - **Product Launch Timing**: Identify optimal windows for new product introductions
 
 5. **Strategic Advantages**:
-   - Multi-granularity forecasts (weekly to annual) support both tactical and strategic planning
+   - Multi-granularity forecasts (weekly to quarterly) support both tactical and strategic planning
    - Real-time API enables integration with existing business systems (ERP, CRM)
    - What-if scenario analysis capability through adjustable input parameters
 
@@ -225,6 +252,8 @@ The application follows a microservices architecture:
 │   ├── model.ipynb                    # Model training and evaluation
 │   ├── *_sarimax_model.pkl           # Serialized SARIMAX models
 │   ├── *_random_forest_model.pkl     # Serialized RF models
+│   ├── *_forecast.png / *_predictions.png  # Forecast vs actual plots
+│   ├── sarimax_schema.json            # Exogenous feature list per frequency
 │   └── mlruns/                        # MLflow experiment artifacts
 └── deploy/
     ├── streamlit.py                   # User interface application
@@ -255,6 +284,6 @@ The application follows a microservices architecture:
 
 ## Conclusion
 
-This forecasting system provides ElectroTech with a robust, data-driven approach to sales prediction across multiple time horizons. By combining sophisticated statistical models (SARIMAX) with machine learning techniques (Random Forest), the system achieves high accuracy while remaining interpretable and actionable for business stakeholders.
+This forecasting system provides ElectroTech with a robust, data-driven approach to sales prediction across multiple time horizons. After removing data leakage, the models explain roughly 63–94% of the variance in sales volume on unseen periods, with the best results at the quarterly level. SARIMAX powers the current API, while Random Forest showed lower errors at the monthly and quarterly levels and is a strong candidate for future deployment.
 
-The integration of external market indicators and the availability of both API and web interfaces ensure the forecasts are not only accurate but also readily accessible throughout the organization for informed decision-making.
+The API and web interface make the forecasts readily accessible throughout the organisation for informed decision-making.
