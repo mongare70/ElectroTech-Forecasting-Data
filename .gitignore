@@ -4,3 +4,4 @@ venv
 mlruns
 *.pkl
 **/__pycache__/
+mlflow.db
