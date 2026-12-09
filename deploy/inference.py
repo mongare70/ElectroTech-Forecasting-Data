@@ -18,53 +18,7 @@ WEEKLY_MODEL = None
 MONTHLY_MODEL = None
 QUARTERLY_MODEL = None
 
-# Per-frequency feature schema: {"W": [...], "M": [...], "Q": [...]}
 FEATURE_SCHEMA = None
-
-# Fallback schema (exact training column order). Used if a frequency is missing
-# from sarimax_schema.json and its names can't be read from the model itself.
-DEFAULT_SCHEMA = {
-    "W": ['Price', 'Category_Laptop', 'Category_Smartphone', 'Category_Tablet',
-          'Season_Spring', 'Season_Summer', 'Season_Winter',
-          'Price_lag1w', 'Price_lag4w'],
-    "M": ['Price', 'Category_Laptop', 'Category_Smartphone', 'Category_Tablet',
-          'Season_Spring', 'Season_Summer', 'Season_Winter',
-          'Price_lag1m', 'Price_lag3m'],
-    "Q": ['Price', 'Category_Laptop', 'Category_Smartphone', 'Category_Tablet',
-          'Price_lag1q'],
-}
-
-# API lag code -> pandas frequency ('M'/'Q' are deprecated in pandas 2.2+)
-PANDAS_FREQ = {"W": "W", "M": "ME", "Q": "QE"}
-
-
-def get_model_feature_names(model):
-    """Read the exog column names stored in a fitted model (statsmodels or pmdarima)."""
-    try:
-        if hasattr(model, "arima_res_"):                 # pmdarima ARIMA
-            names = model.arima_res_.model.exog_names
-        else:                                             # statsmodels SARIMAXResults
-            names = model.model.exog_names
-        return list(names) if names else None
-    except Exception:
-        return None
-
-
-def get_schema(lag, model):
-    """Feature list for one frequency: model's own names > schema file > default."""
-    names = get_model_feature_names(model)
-    if names:
-        return names
-    if isinstance(FEATURE_SCHEMA, dict) and lag in FEATURE_SCHEMA:
-        return FEATURE_SCHEMA[lag]
-    return DEFAULT_SCHEMA[lag]
-
-
-def run_forecast(model, steps, exog_df):
-    """Forecast with either a statsmodels results object or a pmdarima model."""
-    if hasattr(model, "arima_res_"):                     # pmdarima
-        return model.predict(n_periods=steps, X=exog_df)
-    return model.forecast(steps=steps, exog=exog_df)     # statsmodels
 
 @app.on_event("startup")
 def load_artifacts():
@@ -83,23 +37,15 @@ def load_artifacts():
         if schema_path.exists():
             try:
                 with open(schema_path, 'r') as f:
-                    loaded = json.load(f)
-                if isinstance(loaded, dict):
-                    FEATURE_SCHEMA = loaded
-                    print(f"✓ Schema loaded from: {schema_path.absolute()}")
-                else:
-                    # Old format: one flat list shared by all models -> ignore it
-                    print(f"⚠ {schema_path} uses the old single-list format; "
-                          "using per-frequency schema instead.")
+                    FEATURE_SCHEMA = json.load(f)
+                print(f"✓ Schema loaded from: {schema_path.absolute()}")
                 schema_loaded = True
                 break
             except Exception as e:
                 print(f"Error loading schema from {schema_path}: {str(e)}")
     
-    if FEATURE_SCHEMA is None:
-        FEATURE_SCHEMA = DEFAULT_SCHEMA
-        if not schema_loaded:
-            print("⚠ Schema file not found; using built-in per-frequency schema.")
+    if not schema_loaded:
+        print("⚠ Warning: Schema file not found. Please ensure sarimax_schema.json exists.")
 
 
     
@@ -224,7 +170,7 @@ class PredictRequest(BaseModel):
     def validate_lag(cls, v):
         """Validate that lag is either 'W' or'M' or 'Q'"""
         if v not in ['W', 'M', 'Q']:
-            raise ValueError(f"Invalid lag type: '{v}'. Must be 'W' for weekly, 'M' for monthly or 'Q' for quarterly.")
+            raise ValueError(f"Invalid lag type: '{v}'. Must be 'M' for monthly or 'Q' for quarterly.")
         return v
 
 
@@ -257,14 +203,19 @@ def predict(request: PredictRequest):
 
         # Validate and create date range
         try:
-            future_index = pd.date_range(
-                start=start_date, periods=request.steps, freq=PANDAS_FREQ[request.lag]
-            )
+            future_index = pd.date_range(start=start_date, periods=request.steps, freq=request.lag)
         except ValueError as e:
             raise HTTPException(
                 status_code=400,
                 detail=f"Invalid date range parameters. Steps: {request.steps}, Lag: {request.lag}. Error: {str(e)}"
             )
+
+        exog_df = pd.DataFrame(
+            [request.features] * request.steps,
+            index=future_index
+        )
+
+        exog_df = exog_df.reindex(columns=FEATURE_SCHEMA, fill_value=0)
 
         if request.lag == "W":
             model = WEEKLY_MODEL
@@ -275,23 +226,16 @@ def predict(request: PredictRequest):
         else:
             raise HTTPException(
                 status_code=400,
-                detail="Invalid lag type. Please use 'W' for weekly, 'M' for monthly or 'Q' for quarterly."
+                detail="Invalid lag type. Please use 'W' for weekly or 'M' for monthly 'Q' for quartely."
             )
+        forecast = model.forecast(steps=request.steps, exog=exog_df)
 
-        # Columns this specific model was trained on, in training order
-        schema = get_schema(request.lag, model)
+        predictions = [max(0, round(pred)) for pred in forecast.tolist()]
 
-        exog_df = pd.DataFrame(
-            [request.features] * request.steps,
-            index=future_index
-        ).reindex(columns=schema, fill_value=0)
-
-        forecast = run_forecast(model, request.steps, exog_df)
-
-        predictions = [max(0, round(float(pred))) for pred in list(forecast)]
-
-        missing_features = [f for f in schema if f not in request.features]
-        ignored_features = [f for f in request.features if f not in schema]
+        missing_features = [
+            f for f in FEATURE_SCHEMA
+            if f not in request.features.keys()
+        ]
 
         print(predictions)
 
@@ -301,7 +245,6 @@ def predict(request: PredictRequest):
             "features_used": list(exog_df.columns),
             "features_provided": list(request.features.keys()),
             "missing_features": missing_features,
-            "ignored_features": ignored_features,
             "note": f"{len(missing_features)} features were auto-filled with 0"
         }
     

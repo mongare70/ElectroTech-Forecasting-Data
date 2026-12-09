@@ -1,31 +1,17 @@
-{
-  "W": [
-    "Price",
-    "Category_Laptop",
-    "Category_Smartphone",
-    "Category_Tablet",
-    "Season_Spring",
-    "Season_Summer",
-    "Season_Winter",
-    "Price_lag1w",
-    "Price_lag4w"
-  ],
-  "M": [
-    "Price",
-    "Category_Laptop",
-    "Category_Smartphone",
-    "Category_Tablet",
-    "Season_Spring",
-    "Season_Summer",
-    "Season_Winter",
-    "Price_lag1m",
-    "Price_lag3m"
-  ],
-  "Q": [
-    "Price",
-    "Category_Laptop",
-    "Category_Smartphone",
-    "Category_Tablet",
-    "Price_lag1q"
-  ]
-}
+[
+  "Sales_Volume_lag30",
+  "Sales_Volume_lag7",
+  "Price_lag30",
+  "Price_lag7",
+  "Sales_Volume_lag1",
+  "Price_lag1",
+  "Price",
+  "Category_Accessories",
+  "Category_Laptop",
+  "Category_Smartphone",
+  "Category_Tablet",
+  "Season_Fall",
+  "Season_Spring",
+  "Season_Summer",
+  "Season_Winter"
+]
