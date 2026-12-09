@@ -162,6 +162,13 @@ with tab_weekly:
         data_w = forecast_form("weekly", "W")
         submitted_weekly = st.form_submit_button("🚀 Run Weekly Forecast")
 
+# Weekly
+with tab_weekly:
+    with st.form("weekly_form"):
+        st.markdown("### 📅 Weekly Forecast")
+        data_w = forecast_form("weekly")
+        submitted_weekly = st.form_submit_button("🚀 Run Weekly Forecast")
+
 # Monthly
 with tab_monthly:
     with st.form("monthly_form"):
